@@ -1,0 +1,486 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard — Retention Engine{% endblock %}
+
+{% block content %}
+
+<!-- ─── Hero Header ─────────────────────────────────────────────────── -->
+<div class="hero-section fade-in-up">
+    <div class="hero-content">
+        <div class="hero-badge"><i class="fas fa-robot me-2"></i>AI-Powered Analytics</div>
+        <h1 class="hero-title">Customer <span class="text-gradient">Retention</span> Dashboard</h1>
+        <p class="hero-subtitle">Real-time churn prediction powered by a Random Forest ML model. Upload customer data, sync predictions, and take action before customers leave.</p>
+    </div>
+    <div class="hero-actions">
+        <form action="/upload" method="POST" enctype="multipart/form-data" class="d-flex align-items-center gap-2 flex-wrap" id="uploadForm">
+            <label class="upload-label" for="csvFileInput">
+                <i class="fas fa-cloud-upload-alt me-2"></i>Choose CSV File
+                <input class="d-none" type="file" id="csvFileInput" name="file" accept=".csv" required
+                       onchange="document.getElementById('uploadForm').submit()">
+            </label>
+        </form>
+        <form action="/sync" method="POST" id="syncForm">
+            <button type="submit" class="btn-hero-sync" id="syncBtn">
+                <i class="fas fa-sync-alt me-2"></i>Sync Model
+            </button>
+        </form>
+        <button type="button" id="refreshBtn" class="btn-hero-refresh" onclick="manualRefresh()">
+            <i class="fas fa-rotate-right me-2"></i>Refresh
+        </button>
+        <button type="button" class="btn-hero-db" data-bs-toggle="modal" data-bs-target="#dbModal">
+            <i class="fas fa-database me-2"></i>MySQL
+        </button>
+        <div class="last-updated-pill">
+            <span class="live-dot"></span>
+            <span>Live &bull; Updated <span id="lastUpdatedText">just now</span></span>
+        </div>
+    </div>
+</div>
+
+<!-- ─── KPI Stat Cards ────────────────────────────────────────────── -->
+<div class="row g-4 mb-5 fade-in-up" style="animation-delay:0.1s;">
+    <div class="col-6 col-md-3">
+        <div class="stat-card stat-card-blue">
+            <div class="stat-icon"><i class="fas fa-users"></i></div>
+            <div class="stat-value" data-target="{{ total_customers }}">{{ total_customers }}</div>
+            <div class="stat-label">Total Customers</div>
+            <div class="stat-bar" style="background: linear-gradient(90deg,#6366f1,#818cf8);"></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card stat-card-red">
+            <div class="stat-icon"><i class="fas fa-exclamation-triangle"></i></div>
+            <div class="stat-value">{{ high_risk_count }}</div>
+            <div class="stat-label">High Risk</div>
+            <div class="stat-bar" style="background: linear-gradient(90deg,#ef4444,#f97316);"></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card stat-card-purple">
+            <div class="stat-icon"><i class="fas fa-percentage"></i></div>
+            <div class="stat-value">{{ avg_churn_rate }}<span class="stat-unit">%</span></div>
+            <div class="stat-label">Avg Churn Rate</div>
+            <div class="stat-bar" style="background: linear-gradient(90deg,#a855f7,#ec4899);"></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card stat-card-green">
+            <div class="stat-icon"><i class="fas fa-paper-plane"></i></div>
+            <div class="stat-value">{{ contacted_count }}</div>
+            <div class="stat-label">Promos Sent</div>
+            <div class="stat-bar" style="background: linear-gradient(90deg,#22c55e,#10b981);"></div>
+        </div>
+    </div>
+</div>
+
+{% if total_customers > 0 %}
+
+<!-- ─── Charts: Scatter (full width) ────────────────────────────── -->
+<div class="row g-4 mb-4 fade-in-up" style="animation-delay:0.2s;">
+    <div class="col-12">
+        <div class="glass-card p-4">
+            <div class="chart-header">
+                <h5 class="chart-title"><i class="fas fa-braille me-2 text-indigo"></i>Cohort Analysis
+                    <span class="chart-subtitle ms-2">&mdash; Tenure vs Cashback coloured by Churn Risk</span>
+                </h5>
+            </div>
+            <div id="scatter-plot" style="height:420px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ─── Charts: Histogram + Pie ──────────────────────────────── -->
+<div class="row g-4 mb-5 fade-in-up" style="animation-delay:0.3s;">
+    <div class="col-lg-6">
+        <div class="glass-card p-4 h-100">
+            <div class="chart-header">
+                <h5 class="chart-title"><i class="fas fa-chart-bar me-2 text-purple"></i>Risk Distribution
+                    <span class="chart-subtitle ms-2">&mdash; Churn probability spread</span>
+                </h5>
+            </div>
+            <div id="hist-plot" style="height:360px;"></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="glass-card p-4 h-100">
+            <div class="chart-header">
+                <h5 class="chart-title"><i class="fas fa-chart-pie me-2 text-pink"></i>Risk Segments
+                    <span class="chart-subtitle ms-2">&mdash; By risk level</span>
+                </h5>
+            </div>
+            <div id="pie-plot" style="height:360px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ─── Charts: Box + Bar ──────────────────────────────── -->
+<div class="row g-4 mb-5 fade-in-up" style="animation-delay:0.4s;">
+    <div class="col-lg-6">
+        <div class="glass-card p-4 h-100">
+            <div class="chart-header">
+                <h5 class="chart-title"><i class="fas fa-exclamation-circle me-2 text-sky" style="color: #0ea5e9;"></i>Complaints Impact
+                    <span class="chart-subtitle ms-2">&mdash; Churn risk by complaints</span>
+                </h5>
+            </div>
+            <div id="box-plot" style="height:360px;"></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="glass-card p-4 h-100">
+            <div class="chart-header">
+                <h5 class="chart-title"><i class="fas fa-calendar-alt me-2 text-teal" style="color: #14b8a6;"></i>Tenure Cohorts
+                    <span class="chart-subtitle ms-2">&mdash; Avg churn risk by tenure</span>
+                </h5>
+            </div>
+            <div id="bar-plot" style="height:360px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ─── High-Risk Table ───────────────────────────────────────────── -->
+<div class="row mb-5 fade-in-up" style="animation-delay:0.3s;">
+    <div class="col-12">
+        <div class="glass-card p-4">
+            <div class="table-header">
+                <div>
+                    <h5 class="chart-title"><i class="fas fa-fire me-2 text-danger"></i>High-Risk Customers</h5>
+                    <span class="chart-subtitle">Customers with &gt;50% churn probability</span>
+                </div>
+                <a href="/export" class="btn-export">
+                    <i class="fas fa-download me-2"></i>Export CSV
+                </a>
+            </div>
+            <div class="table-responsive mt-3">
+                <table id="riskTable" class="table table-dark table-hover w-100">
+                    <thead>
+                        <tr>
+                            <th>Customer ID</th>
+                            <th>Tenure</th>
+                            <th>Cashback</th>
+                            <th>Complaints</th>
+                            <th>Churn Risk</th>
+                            <th>Risk Level</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for customer in customers %}
+                        <tr class="risk-row" data-contacted="{{ 'true' if customer.contacted else 'false' }}">
+                            <td class="fw-500">{{ customer.customer_id }}</td>
+                            <td>{{ customer.tenure }} mo</td>
+                            <td>${{ "%.2f"|format(customer.cashback_amount) }}</td>
+                            <td>
+                                {% if customer.complain > 0 %}
+                                <span class="complain-badge">{{ customer.complain|int }}</span>
+                                {% else %}
+                                <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td style="min-width:140px;">
+                                <div class="risk-bar-wrap">
+                                    <div class="risk-bar-track">
+                                        <div class="risk-bar-fill" data-width="{{ (customer.churn_probability * 100)|round }}"></div>
+                                    </div>
+                                    <span class="risk-pct">{{ (customer.churn_probability * 100)|round(1) }}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                {% set level = customer.risk_level or 'high' %}
+                                <span class="risk-badge risk-{{ level }}">{{ level|capitalize }}</span>
+                            </td>
+                            <td>
+                                {% if customer.contacted %}
+                                <span class="contacted-label"><i class="fas fa-check me-1"></i>Sent</span>
+                                {% else %}
+                                <button class="btn-offer"
+                                        onclick="sendOffer('{{ customer.customer_id }}', this)">
+                                    <i class="fas fa-gift me-1"></i>Offer Promo
+                                </button>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% else %}
+
+<!-- ─── Empty State ───────────────────────────────────────────────── -->
+<div class="row mt-4 fade-in-up" style="animation-delay:0.2s;">
+    <div class="col-12">
+        <div class="glass-card empty-state">
+            <div class="empty-icon">
+                <i class="fas fa-database"></i>
+            </div>
+            <h3>No Customer Data Yet</h3>
+            <p>Upload a CSV file with customer data and sync the AI model to start predicting churn risk.</p>
+            <div class="empty-steps">
+                <div class="empty-step"><span class="step-num">1</span><span>Upload your customer CSV above</span></div>
+                <div class="empty-step"><span class="step-num">2</span><span>Start the FastAPI engine: <code>uvicorn main:app --reload --port 8000</code></span></div>
+                <div class="empty-step"><span class="step-num">3</span><span>Click <strong>Sync Model</strong> to generate predictions</span></div>
+            </div>
+            <div class="expected-cols">
+                <p class="mb-1 text-muted small">Expected CSV columns:</p>
+                <code>CustomerID, Tenure, CashbackAmount, Complain</code>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- ─── DB Modal ──────────────────────────────────────────────────── -->
+<div class="modal fade" id="dbModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card text-light border-0" style="background: rgba(15,20,35,0.97);">
+      <div class="modal-header border-0 pb-0">
+        <h5 class="modal-title"><i class="fas fa-database me-2 text-warning"></i>Connect External MySQL</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form action="/setup_db" method="POST">
+            <div class="mb-3">
+                <label class="form-label text-muted small">Database User</label>
+                <input type="text" name="db_user" class="form-control" placeholder="root" value="root" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label text-muted small">Database Password</label>
+                <input type="password" name="db_pass" class="form-control" placeholder="••••••••">
+            </div>
+            <div class="mb-3">
+                <label class="form-label text-muted small">Host</label>
+                <input type="text" name="db_host" class="form-control" placeholder="localhost" value="localhost" required>
+            </div>
+            <div class="mb-4">
+                <label class="form-label text-muted small">Database Name</label>
+                <input type="text" name="db_name" class="form-control" placeholder="retention_db" value="retention_db" required>
+            </div>
+            <button type="submit" class="btn w-100 py-2" style="background: linear-gradient(45deg,#f59e0b,#f97316);color:#000;font-weight:700;">
+                <i class="fas fa-plug me-2"></i>Connect Database
+            </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Chart Data ──────────────────────────────────────────────── -->
+{% if scatter_json %}
+<script id="scatter-json" type="application/json">{{ scatter_json | safe }}</script>
+{% endif %}
+{% if hist_json %}
+<script id="hist-json" type="application/json">{{ hist_json | safe }}</script>
+{% endif %}
+{% if pie_json %}
+<script id="pie-json" type="application/json">{{ pie_json | safe }}</script>
+{% endif %}
+{% if box_json %}
+<script id="box-json" type="application/json">{{ box_json | safe }}</script>
+{% endif %}
+{% if bar_json %}
+<script id="bar-json" type="application/json">{{ bar_json | safe }}</script>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+$(document).ready(function() {
+    // ── DataTable ────────────────────────────────────────────
+    if ($('#riskTable').length) {
+        $('#riskTable').DataTable({
+            order: [[4, "desc"]],
+            pageLength: 10,
+            language: {
+                search: "Filter:",
+                lengthMenu: "Show _MENU_ customers",
+                info: "Showing _START_\u2013_END_ of _TOTAL_ high-risk customers"
+            }
+        });
+    }
+
+    // ── Animated Progress Bars ───────────────────────────────
+    setTimeout(function() {
+        $('.risk-bar-fill').each(function(i) {
+            const w = $(this).data('width');
+            const self = this;
+            setTimeout(function() {
+                $(self).css('width', w + '%');
+                if (w >= 75) $(self).css('background', 'linear-gradient(90deg,#ef4444,#dc2626)');
+                else if (w >= 50) $(self).css('background', 'linear-gradient(90deg,#f97316,#ef4444)');
+                else $(self).css('background', 'linear-gradient(90deg,#eab308,#f97316)');
+            }, i * 80);
+        });
+    }, 300);
+
+    // ── Initial Chart Render ─────────────────────────────────
+    var cfg = {responsive: true, displayModeBar: false};
+
+    var scatterEl = document.getElementById('scatter-json');
+    if (scatterEl) {
+        var s = JSON.parse(scatterEl.textContent);
+        Plotly.newPlot('scatter-plot', s.data, s.layout, cfg);
+    }
+    var histEl = document.getElementById('hist-json');
+    if (histEl) {
+        var h = JSON.parse(histEl.textContent);
+        Plotly.newPlot('hist-plot', h.data, h.layout, cfg);
+    }
+    var pieEl = document.getElementById('pie-json');
+    if (pieEl) {
+        var p = JSON.parse(pieEl.textContent);
+        Plotly.newPlot('pie-plot', p.data, p.layout, cfg);
+    }
+    var boxEl = document.getElementById('box-json');
+    if (boxEl) {
+        var b = JSON.parse(boxEl.textContent);
+        Plotly.newPlot('box-plot', b.data, b.layout, cfg);
+    }
+    var barEl = document.getElementById('bar-json');
+    if (barEl) {
+        var br = JSON.parse(barEl.textContent);
+        Plotly.newPlot('bar-plot', br.data, br.layout, cfg);
+    }
+});
+
+// ── Animated Number Counter ──────────────────────────────────────────
+function animateValue(el, from, to, suffix) {
+    suffix = suffix || '';
+    var duration = 600;
+    var start = null;
+    function step(ts) {
+        if (!start) start = ts;
+        var progress = Math.min((ts - start) / duration, 1);
+        var eased = 1 - Math.pow(1 - progress, 3);
+        var current = from + (to - from) * eased;
+        el.textContent = (Number.isInteger(to) ? Math.round(current) : current.toFixed(1)) + suffix;
+        if (progress < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+}
+
+// ── Last Updated Pill ────────────────────────────────────────────────
+var lastUpdated = Date.now();
+function updateTimestamp() {
+    var el = document.getElementById('lastUpdatedText');
+    if (!el) return;
+    var secs = Math.round((Date.now() - lastUpdated) / 1000);
+    el.textContent = secs < 5 ? 'just now' : secs + 's ago';
+}
+setInterval(updateTimestamp, 5000);
+
+// ── Live KPI Polling (every 10s) ─────────────────────────────────────
+function refreshKPIs() {
+    fetch('/api/stats')
+        .then(r => r.json())
+        .then(d => {
+            if (d.error) return;
+            var cards = document.querySelectorAll('.stat-value');
+            if (cards.length >= 4) {
+                var cur = [
+                    parseInt(cards[0].textContent) || 0,
+                    parseInt(cards[1].textContent) || 0,
+                    parseFloat(cards[2].textContent) || 0,
+                    parseInt(cards[3].textContent) || 0
+                ];
+                if (cur[0] !== d.total)          animateValue(cards[0], cur[0], d.total, '');
+                if (cur[1] !== d.high_risk)      animateValue(cards[1], cur[1], d.high_risk, '');
+                if (cur[2] !== d.avg_churn_rate) animateValue(cards[2], cur[2], d.avg_churn_rate, '%');
+                if (cur[3] !== d.contacted)      animateValue(cards[3], cur[3], d.contacted, '');
+            }
+            lastUpdated = Date.now();
+            updateTimestamp();
+        })
+        .catch(() => {});
+}
+setInterval(refreshKPIs, 10000);
+
+// ── Live Chart Polling (every 30s) ───────────────────────────────────
+var cfg = {responsive: true, displayModeBar: false};
+function refreshCharts() {
+    fetch('/api/charts')
+        .then(r => r.json())
+        .then(d => {
+            if (d.error || !d.scatter) return;
+            Plotly.react('scatter-plot', d.scatter.data, d.scatter.layout, cfg);
+            Plotly.react('hist-plot',    d.hist.data,    d.hist.layout,    cfg);
+            Plotly.react('pie-plot',     d.pie.data,     d.pie.layout,     cfg);
+            if (d.box) Plotly.react('box-plot', d.box.data, d.box.layout, cfg);
+            if (d.bar) Plotly.react('bar-plot', d.bar.data, d.bar.layout, cfg);
+            lastUpdated = Date.now();
+            updateTimestamp();
+        })
+        .catch(() => {});
+}
+setInterval(refreshCharts, 30000);
+
+// ── Manual Refresh Button ────────────────────────────────────────────
+function manualRefresh() {
+    var btn = document.getElementById('refreshBtn');
+    if (btn) {
+        btn.classList.add('spinning');
+        btn.disabled = true;
+    }
+    Promise.all([
+        fetch('/api/stats').then(r => r.json()),
+        fetch('/api/charts').then(r => r.json())
+    ]).then(([stats, charts]) => {
+        if (!stats.error) {
+            var cards = document.querySelectorAll('.stat-value');
+            if (cards.length >= 4) {
+                animateValue(cards[0], parseInt(cards[0].textContent)||0, stats.total, '');
+                animateValue(cards[1], parseInt(cards[1].textContent)||0, stats.high_risk, '');
+                animateValue(cards[2], parseFloat(cards[2].textContent)||0, stats.avg_churn_rate, '%');
+                animateValue(cards[3], parseInt(cards[3].textContent)||0, stats.contacted, '');
+            }
+        }
+        if (!charts.error && charts.scatter) {
+            Plotly.react('scatter-plot', charts.scatter.data, charts.scatter.layout, cfg);
+            Plotly.react('hist-plot',    charts.hist.data,    charts.hist.layout,    cfg);
+            Plotly.react('pie-plot',     charts.pie.data,     charts.pie.layout,     cfg);
+            if (charts.box) Plotly.react('box-plot', charts.box.data, charts.box.layout, cfg);
+            if (charts.bar) Plotly.react('bar-plot', charts.bar.data, charts.bar.layout, cfg);
+        }
+        lastUpdated = Date.now();
+        updateTimestamp();
+        showToast('Dashboard updated!', 'success');
+    }).catch(() => {
+        showToast('Refresh failed \u2014 retrying automatically.', 'error');
+    }).finally(() => {
+        if (btn) { btn.classList.remove('spinning'); btn.disabled = false; }
+    });
+}
+
+// ── Offer Promo AJAX ─────────────────────────────────────────────────
+function sendOffer(customerId, btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Sending...';
+
+    fetch('/offer', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({customer_id: customerId})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            btn.closest('td').innerHTML = '<span class="contacted-label"><i class="fas fa-check me-1"></i>Sent</span>';
+            showToast(data.message, 'success');
+            refreshKPIs();
+        } else {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-gift me-1"></i>Offer Promo';
+            showToast(data.message || 'Failed to send offer', 'error');
+        }
+    })
+    .catch(() => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-gift me-1"></i>Offer Promo';
+        showToast('Network error. Please try again.', 'error');
+    });
+}
+</script>
+{% endblock %}

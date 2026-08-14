@@ -1,0 +1,8 @@
+Flask
+Flask-SQLAlchemy
+pandas
+requests
+plotly
+Werkzeug
+pymysql
+cryptography

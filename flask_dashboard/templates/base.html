@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="E-commerce Retention Engine — AI-powered churn prediction dashboard">
+    <title>{% block title %}Retention Engine{% endblock %}</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- DataTables CSS -->
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/dataTables.bootstrap5.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body class="dark-theme">
+
+    <!-- Animated Background Orbs -->
+    <div class="bg-orb orb-1"></div>
+    <div class="bg-orb orb-2"></div>
+    <div class="bg-orb orb-3"></div>
+
+    <!-- Navbar -->
+    <nav class="navbar navbar-expand-lg glass-nav" id="mainNavbar">
+        <div class="container-fluid px-4">
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <div class="brand-icon">
+                    <i class="fas fa-brain"></i>
+                </div>
+                <span class="brand-name">Retention <span class="text-gradient">Engine</span></span>
+            </a>
+            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto align-items-center gap-3">
+                    <li class="nav-item">
+                        <a class="nav-link active fw-500" href="/"><i class="fas fa-chart-line me-1"></i> Dashboard</a>
+                    </li>
+                    <li class="nav-item">
+                        <div class="engine-status-pill" id="engineStatusPill">
+                            <span class="status-dot" id="statusDot"></span>
+                            <span id="engineStatusText">Checking...</span>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <p class="loading-text">Scoring customers with AI model...</p>
+            <small class="text-muted">This may take a few seconds</small>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 9999;" id="toastContainer"></div>
+
+    <div class="container-fluid px-4">
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="mt-3">
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ 'danger' if category == 'error' else ('info' if category == 'info' else 'success') }} alert-dismissible fade show glass-alert" role="alert">
+                        <i class="fas fa-{{ 'exclamation-circle' if category == 'error' else ('info-circle' if category == 'info' else 'check-circle') }} me-2"></i>
+                        {{ message }}
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <!-- jQuery -->
+    <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+    <!-- Bootstrap 5 JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- DataTables JS -->
+    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+    <!-- Plotly JS -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+
+    <script>
+        // ─── Engine Status Polling ─────────────────────────────────────────────────
+        function checkEngineStatus() {
+            fetch('/api/engine-status')
+                .then(r => r.json())
+                .then(data => {
+                    const dot = document.getElementById('statusDot');
+                    const text = document.getElementById('engineStatusText');
+                    const pill = document.getElementById('engineStatusPill');
+                    if (data.online) {
+                        dot.classList.add('online');
+                        dot.classList.remove('offline');
+                        text.textContent = 'Engine Online';
+                        pill.classList.add('status-online');
+                        pill.classList.remove('status-offline');
+                    } else {
+                        dot.classList.add('offline');
+                        dot.classList.remove('online');
+                        text.textContent = 'Engine Offline';
+                        pill.classList.add('status-offline');
+                        pill.classList.remove('status-online');
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('engineStatusText').textContent = 'Engine Offline';
+                    document.getElementById('statusDot').className = 'status-dot offline';
+                });
+        }
+        checkEngineStatus();
+        setInterval(checkEngineStatus, 15000); // Re-check every 15s
+
+        // ─── Loading Overlay for Sync ──────────────────────────────────────────────
+        document.addEventListener('DOMContentLoaded', function() {
+            const syncForm = document.getElementById('syncForm');
+            if (syncForm) {
+                syncForm.addEventListener('submit', function() {
+                    document.getElementById('loadingOverlay').classList.add('active');
+                });
+            }
+        });
+
+        // ─── Toast Notification Helper ─────────────────────────────────────────────
+        function showToast(message, type = 'success') {
+            const icons = { success: 'check-circle', error: 'exclamation-circle', info: 'info-circle' };
+            const colors = { success: '#22c55e', error: '#ef4444', info: '#6366f1' };
+            const id = 'toast-' + Date.now();
+            const html = `
+                <div id="${id}" class="custom-toast" role="alert">
+                    <div class="toast-icon" style="color: ${colors[type]}">
+                        <i class="fas fa-${icons[type]}"></i>
+                    </div>
+                    <div class="toast-body">${message}</div>
+                    <button class="toast-close" onclick="document.getElementById('${id}').remove()">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>`;
+            document.getElementById('toastContainer').insertAdjacentHTML('beforeend', html);
+            setTimeout(() => {
+                const el = document.getElementById(id);
+                if (el) { el.style.opacity = '0'; setTimeout(() => el.remove(), 400); }
+            }, 4000);
+        }
+    </script>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>
